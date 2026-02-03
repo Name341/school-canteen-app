@@ -19,7 +19,7 @@ workflows:
               - echo "YC CLI установлен"
           
           - name: build-and-push-images
-            image: docker.io/library/docker:20.10.16-dind
+            image: docker.io/library/docker:24.0.5-dind
             script:
               - docker info
               # Создание реестра контейнеров (если не существует)
