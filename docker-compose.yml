@@ -1,0 +1,52 @@
+version: '3.8'
+
+services:
+  # Сервер приложения
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - DB_HOST=database
+      - DB_USER=canteen_user
+      - DB_PASSWORD=canteen_password
+      - DB_NAME=canteen_db
+      - JWT_SECRET=canteen_secret_key_2023
+    depends_on:
+      - database
+    volumes:
+      - ./server:/app
+      - /app/node_modules
+
+  # База данных PostgreSQL
+  database:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=canteen_user
+      - POSTGRES_PASSWORD=canteen_password
+      - POSTGRES_DB=canteen_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/src/config/database.sql:/docker-entrypoint-initdb.d/init.sql
+
+  # Клиентская часть (React)
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3000"
+    environment:
+      - REACT_APP_API_URL=http://localhost:3000
+    volumes:
+      - ./client:/app
+      - /app/node_modules
+    depends_on:
+      - server
+
+volumes:
+  postgres_data:
