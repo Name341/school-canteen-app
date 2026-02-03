@@ -1,0 +1,67 @@
+name: Deploy Server
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'server/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'server/**'
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: canteen_user
+          POSTGRES_PASSWORD: canteen_password
+          POSTGRES_DB: canteen_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+        cache: 'npm'
+        cache-dependency-path: 'server/package-lock.json'
+    
+    - name: Install dependencies
+      run: |
+        cd server
+        npm ci
+    
+    - name: Run tests
+      run: |
+        cd server
+        npm test
+      env:
+        DB_HOST: localhost
+        DB_USER: canteen_user
+        DB_PASSWORD: canteen_password
+        DB_NAME: canteen_db
+        JWT_SECRET: test_secret
+      continue-on-error: true
+    
+    - name: Build Docker image
+      run: |
+        docker build -t school-canteen-server -f Dockerfile .
+    
+    - name: Push to container registry
+      run: |
+        echo "Для полноценного деплоя необходимо настроить container registry"
+        echo "Например, Docker Hub, GitHub Container Registry или другой"

@@ -37,6 +37,38 @@
    - `cd client && npm start`
    - `cd server && npm start`
 
+## CI/CD
+
+Проект включает конфигурации GitHub Actions для автоматического развертывания:
+
+- `.github/workflows/deploy-client.yml` - сборка и развертывание клиентской части
+- `.github/workflows/deploy-server.yml` - сборка и тестирование серверной части
+
+Для полноценного развертывания на production сервере необходимо:
+1. Настроить хостинг, поддерживающий Docker-контейнеры
+2. Настроить переменные окружения для подключения к базе данных
+3. Настроить container registry (Docker Hub, GitHub Container Registry и т.д.)
+4. Обновить workflow для пуша образов в registry и развертывания на сервере
+
+## Production развертывание
+
+Для развертывания приложения в production среде:
+
+1. Скопируйте директорию `deploy` на ваш сервер
+2. Создайте файл `.env` в директории `deploy` со следующими переменными:
+   ```
+   DB_USER=canteen_user
+   DB_PASSWORD=secure_password
+   DB_NAME=canteen_db
+   JWT_SECRET=secure_jwt_secret
+   ```
+3. Запустите приложение:
+   ```
+   docker-compose -f docker-compose.prod.yml up -d
+   ```
+
+Подробное руководство по развертыванию на различных платформах смотрите в [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## Переменные окружения
 Для работы серверной части необходимо настроить следующие переменные окружения:
 - `DB_USER` - пользователь базы данных
