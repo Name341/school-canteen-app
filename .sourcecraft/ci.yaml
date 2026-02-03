@@ -19,9 +19,17 @@ workflows:
               - echo "YC CLI установлен"
           
           - name: build-and-push-images
-            image: docker.io/library/docker:24.0.5-dind
+            image: docker.io/library/ubuntu:20.04
             script:
-              - docker info
+              - apt-get update && apt-get install -y curl jq
+              # Установка Docker CLI
+              - curl -fsSL https://download.docker.com/linux/ubuntu/gpg | apt-key add -
+              - add-apt-repository "deb [arch=amd64] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable"
+              - apt-get update
+              - apt-get install -y docker-ce docker-ce-cli containerd.io
+              # Добавление пользователя в группу docker
+              - usermod -aG docker build
+              
               # Создание реестра контейнеров (если не существует)
               - |
                 /home/build/.yc/bin/yc container registry create --name school-canteen-registry --folder-id ${YC_FOLDER_ID} || true
