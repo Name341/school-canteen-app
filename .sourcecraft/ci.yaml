@@ -1,0 +1,167 @@
+# Конфигурация CI/CD для развертывания приложения в Yandex Cloud
+
+version: "1.0"
+
+# Определение переменных окружения
+variables:
+  # Регион Yandex Cloud
+  YC_REGION: "ru-central1"
+  # Идентификатор облака
+  YC_CLOUD_ID: "${YC_CLOUD_ID}"
+  # Идентификатор каталога
+  YC_FOLDER_ID: "${YC_FOLDER_ID}"
+  # Имя реестра контейнеров
+  REGISTRY_NAME: "school-canteen-registry"
+  # Тег Docker-образов
+  IMAGE_TAG: "${CI_COMMIT_SHA}"
+
+# Определение заданий CI/CD
+jobs:
+  # Задание для сборки и пуша Docker-образов
+  build-and-push:
+    # Описание задания
+    name: "Сборка и пуш Docker-образов"
+    
+    # Шаги задания
+    steps:
+      # Аутентификация в Yandex Cloud
+      - name: "Аутентификация в Yandex Cloud"
+        uses: "yc/cli"
+        with:
+          service-connection: "yc-service-connection"
+      
+      # Создание реестра контейнеров (если не существует)
+      - name: "Создание реестра контейнеров"
+        run: |
+          yc container registry create --name $REGISTRY_NAME --folder-id $YC_FOLDER_ID || true
+          REGISTRY_ID=$(yc container registry get --name $REGISTRY_NAME --folder-id $YC_FOLDER_ID --format json | jq -r .id)
+          echo "REGISTRY_ID=$REGISTRY_ID" >> $ENV_FILE
+      
+      # Аутентификация в реестре контейнеров
+      - name: "Аутентификация в реестре контейнеров"
+        run: |
+          yc container registry configure-docker --registry-id $REGISTRY_ID
+      
+      # Сборка и пуш серверного образа
+      - name: "Сборка и пуш серверного образа"
+        run: |
+          docker build -t cr.yandex/$REGISTRY_ID/school-canteen-server:$IMAGE_TAG .
+          docker push cr.yandex/$REGISTRY_ID/school-canteen-server:$IMAGE_TAG
+      
+      # Сборка и пуш клиентского образа
+      - name: "Сборка и пуш клиентского образа"
+        run: |
+          docker build -t cr.yandex/$REGISTRY_ID/school-canteen-client:$IMAGE_TAG ./client
+          docker push cr.yandex/$REGISTRY_ID/school-canteen-client:$IMAGE_TAG
+  
+  # Задание для развертывания приложения
+  deploy:
+    # Описание задания
+    name: "Развертывание приложения"
+    
+    # Зависимости от других заданий
+    needs: ["build-and-push"]
+    
+    # Шаги задания
+    steps:
+      # Аутентификация в Yandex Cloud
+      - name: "Аутентификация в Yandex Cloud"
+        uses: "yc/cli"
+        with:
+          service-connection: "yc-service-connection"
+      
+      # Получение идентификатора реестра
+      - name: "Получение идентификатора реестра"
+        run: |
+          REGISTRY_ID=$(yc container registry get --name $REGISTRY_NAME --folder-id $YC_FOLDER_ID --format json | jq -r .id)
+          echo "REGISTRY_ID=$REGISTRY_ID" >> $ENV_FILE
+      
+      # Создание или обновление Serverless Container для сервера
+      - name: "Развертывание серверного контейнера"
+        run: |
+          yc serverless container create --name school-canteen-server \
+            --folder-id $YC_FOLDER_ID \
+            --memory 512M \
+            --cores 1 \
+            --execution-timeout 300s || true
+          
+          yc serverless container revisions deploy \
+            --container-name school-canteen-server \
+            --folder-id $YC_FOLDER_ID \
+            --memory 512M \
+            --cores 1 \
+            --execution-timeout 300s \
+            --image cr.yandex/$REGISTRY_ID/school-canteen-server:$IMAGE_TAG \
+            --environment DB_HOST=${DB_HOST} \
+            --environment DB_USER=${DB_USER} \
+            --environment DB_PASSWORD=${DB_PASSWORD} \
+            --environment DB_NAME=${DB_NAME} \
+            --environment JWT_SECRET=${JWT_SECRET}
+      
+      # Создание или обновление Serverless Container для клиента
+      - name: "Развертывание клиентского контейнера"
+        run: |
+          yc serverless container create --name school-canteen-client \
+            --folder-id $YC_FOLDER_ID \
+            --memory 256M \
+            --cores 1 \
+            --execution-timeout 300s || true
+          
+          yc serverless container revisions deploy \
+            --container-name school-canteen-client \
+            --folder-id $YC_FOLDER_ID \
+            --memory 256M \
+            --cores 1 \
+            --execution-timeout 300s \
+            --image cr.yandex/$REGISTRY_ID/school-canteen-client:$IMAGE_TAG
+      
+      # Настройка API Gateway
+      - name: "Настройка API Gateway"
+        run: |
+          cat > apigateway-spec.yaml << EOF
+          openapi: "3.0.0"
+          info:
+            version: 1.0.0
+            title: "School Canteen App API Gateway"
+          paths:
+            /api/{proxy+}:
+              operationId: server
+              parameters:
+              - name: proxy
+                in: path
+                required: true
+                schema:
+                  type: string
+              x-yc-apigateway-integration:
+                type: serverless_containers
+                container_id: \$(yc serverless container get --name school-canteen-server --folder-id $YC_FOLDER_ID --format json | jq -r .id)
+            /{proxy+}:
+              operationId: client
+              parameters:
+              - name: proxy
+                in: path
+                required: true
+                schema:
+                  type: string
+              x-yc-apigateway-integration:
+                type: serverless_containers
+                container_id: \$(yc serverless container get --name school-canteen-client --folder-id $YC_FOLDER_ID --format json | jq -r .id)
+          EOF
+          
+          yc serverless api-gateway create --name school-canteen-api \
+            --folder-id $YC_FOLDER_ID \
+            --spec apigateway-spec.yaml || \
+          yc serverless api-gateway update --name school-canteen-api \
+            --folder-id $YC_FOLDER_ID \
+            --spec apigateway-spec.yaml
+
+# Определение триггеров для запуска CI/CD
+triggers:
+  # Запуск при пуше в ветку main
+  - event: "push"
+    branch: "main"
+    jobs: ["build-and-push", "deploy"]
+  
+  # Запуск при создании тега
+  - event: "tag"
+    jobs: ["build-and-push", "deploy"]
